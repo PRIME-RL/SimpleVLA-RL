@@ -138,11 +138,13 @@ def collect_success_seeds_worker(gpu_id: int, task_name: str, seed_ranges: List[
     for start, end in seed_ranges:
         seeds_to_try.extend(range(start, end + 1))
     
+    total_processed = 0
     for seed in seeds_to_try:
         if len(success_seeds) >= target_per_worker:
             print(f"\n[Worker {worker_id}] Successfully collected {target_per_worker} seeds!", flush=True)
             break
             
+        total_processed += 1
         print(f"\n[Worker {worker_id}, Task: {task_name}, Seed: {seed}] Starting evaluation...", flush=True)
         
         try:
@@ -181,7 +183,6 @@ def collect_success_seeds_worker(gpu_id: int, task_name: str, seed_ranges: List[
             not_success_seeds.append(seed)
             print(f"[Worker {worker_id}, Seed {seed}] Failed!", flush=True)
             
-        total_processed = len(success_seeds) + len(not_success_seeds) + len(setup_demo_fail_seeds) + len(play_once_fail_seeds)
         if total_processed % 10 == 0:  # Print stats every 10 seeds
             print(f"[Worker {worker_id}] Progress: {total_processed} seeds processed", flush=True)
             print(f"  - Success rate: {len(success_seeds)}/{total_processed} ({len(success_seeds)/total_processed*100:.1f}%)", flush=True)
@@ -195,7 +196,7 @@ def collect_success_seeds_worker(gpu_id: int, task_name: str, seed_ranges: List[
         "setup_demo_fail_seeds": setup_demo_fail_seeds,
         "play_once_fail_seeds": play_once_fail_seeds,
         "not_success_seeds": not_success_seeds,
-        "seeds_tried": len(seeds_to_try)
+        "seeds_tried": total_processed
     }
     result_queue.put(result)
     
@@ -279,7 +280,8 @@ def collect_success_seeds_for_task_parallel(task_name: str, seed_start: int, see
         print(f"  - Seeds tried: {result['seeds_tried']}", flush=True)
     
     # Trim to target count if we collected more
-    if len(all_success_seeds) > target_count:
+    total_successes = len(all_success_seeds)
+    if total_successes > target_count:
         all_success_seeds = all_success_seeds[:target_count]
     
     # Final summary
@@ -287,12 +289,14 @@ def collect_success_seeds_for_task_parallel(task_name: str, seed_start: int, see
     print(f"Task '{task_name}' parallel collection completed!", flush=True)
     print(f"Total success seeds collected: {len(all_success_seeds)}/{target_count}", flush=True)
     print(f"Total seeds tried: {total_seeds_tried}", flush=True)
-    print(f"Overall success rate: {len(all_success_seeds)/total_seeds_tried*100:.1f}%", flush=True)
+    if total_seeds_tried > 0:
+        print(f"Overall success rate: {total_successes / total_seeds_tried * 100:.1f}%", flush=True)
     print(f"{'='*60}\n", flush=True)
     
     return {
         "task_name": task_name,
         "success_seeds": all_success_seeds,
+        "total_successes": total_successes,
         "setup_demo_fail_seeds": all_setup_demo_fail_seeds,
         "play_once_fail_seeds": all_play_once_fail_seeds,
         "not_success_seeds": all_not_success_seeds,
@@ -422,7 +426,8 @@ def print_final_summary(all_results):
             print(f"  - Success seeds: {len(results['success_seeds'])}", flush=True)
             print(f"  - Total seeds tried: {results['total_tried']}", flush=True)
             if results['total_tried'] > 0:
-                success_rate = len(results['success_seeds']) / results['total_tried'] * 100
+                total_successes = results.get('total_successes', len(results['success_seeds']))
+                success_rate = total_successes / results['total_tried'] * 100
                 print(f"  - Success rate: {success_rate:.1f}%", flush=True)
             
             # Print first 10 success seeds as sample
